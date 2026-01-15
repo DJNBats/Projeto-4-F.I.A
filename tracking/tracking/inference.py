@@ -61,7 +61,33 @@ def constructBayesNet(gameState: hunters.GameState):
     variableDomainsDict = {}
 
     "*** YOUR CODE HERE ***"
-    raiseNotDefined()
+    # obter o grid de paredes do estado do jogo
+    walls = gameState.getWalls()  # walls: objeto Grid com informação de paredes
+    # construir lista de posições legais: todas as posições sem parede e com y > 1
+    legalPositions = [p for p in walls.asList(False) if p[1] > 1]  # posições onde fantasmas/pacman podem estar
+
+    # definir as variáveis do BayesNet (Pacman, dois fantasmas, duas observações)
+    variables = [PAC, GHOST0, GHOST1, OBS0, OBS1]  # lista de nós do grafo
+
+    # arestas: cada observação depende da posição do Pacman e do seu fantasma correspondente
+    edges = [(PAC, OBS0), (GHOST0, OBS0), (PAC, OBS1), (GHOST1, OBS1)]  # formato (pai, filho)
+
+    # domínio da variável Pacman: todas as posições legais
+    variableDomainsDict[PAC] = legalPositions[:]  # cópia das posições legais para Pacman
+
+    # calcular posições de "jail" para cada fantasma (posição fixa no mapa usada quando capturado)
+    jail0 = (2 * 1 - 1, 1)  # jail do Ghost0 (índice 1 na convenção do projeto)
+    jail1 = (2 * 2 - 1, 1)  # jail do Ghost1 (índice 2)
+
+    # domínio dos fantasmas: posições legais + posição de jail (fantasma pode estar preso)
+    variableDomainsDict[GHOST0] = legalPositions[:] + [jail0]  # domínio Ghost0
+    variableDomainsDict[GHOST1] = legalPositions[:] + [jail1]  # domínio Ghost1
+
+    # domínio das observações: distâncias não-negativas até um máximo razoável
+    maxDist = X_RANGE + Y_RANGE + MAX_NOISE  # estima um teto para distâncias observáveis
+    obsDomain = list(range(0, maxDist + 1))  # domínio: 0..maxDist inclusive
+    variableDomainsDict[OBS0] = obsDomain[:]  # domínio Observation0
+    variableDomainsDict[OBS1] = obsDomain[:]  # domínio Observation1
     "*** END YOUR CODE HERE ***"
 
     net = bn.constructEmptyBayesNet(variables, edges, variableDomainsDict)
@@ -182,7 +208,31 @@ def inferenceByVariableEliminationWithCallTracking(callTrackingList=None):
             eliminationOrder = sorted(list(eliminationVariables))
 
         "*** YOUR CODE HERE ***"
-        raiseNotDefined()
+        # inicia a lista de fatores, aplicando evidência (specialização) se existir
+        currentFactorsList = bayesNet.getAllCPTsWithEvidence(evidenceDict)  # obter CPTs adaptados à evidência
+
+        # para cada variável na ordem de eliminação: juntar fatores que a contenham e eliminá-la
+        for var in eliminationOrder:
+            # join dos fatores que mencionam a variável 'var'
+            currentFactorsList, joinedFactor = joinFactorsByVariable(currentFactorsList, var)
+            # se o fator unido tiver mais de uma variável não condicionada, podemos eliminar 'var'
+            if joinedFactor is None:
+                # proteção: se join retornou None (não deveria), pular
+                continue
+            if len(joinedFactor.unconditionedVariables()) > 1:
+                # eliminar 'var' do fator unido e adicionar o resultado à lista de fatores
+                newFactor = eliminate(joinedFactor, var)
+                currentFactorsList.append(newFactor)
+            else:
+                # se o fator unido tem apenas uma variável não condicionada,
+                # não eliminamos (o resultado seria inválido), apenas descartamos o fator unido
+                pass
+
+        # após eliminar todas as variáveis, juntamos os fatores restantes em um fator final
+        finalFactor = joinFactors(currentFactorsList)
+        # normalizamos para obter P(query | evidence)
+        result = normalize(finalFactor)
+        return result
         "*** END YOUR CODE HERE ***"
 
 
