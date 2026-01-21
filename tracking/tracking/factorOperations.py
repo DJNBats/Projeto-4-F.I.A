@@ -102,7 +102,52 @@ def joinFactors(factors: List[Factor]):
 
 
     "*** YOUR CODE HERE ***"
-    raiseNotDefined()
+    # converter factors para lista — o autograder pode passar dict_values (iterável),
+    # que não é indexável; converter para lista evita o TypeError "'dict_values' object is not subscriptable"
+    factors = list(factors)
+
+    # Se não houver fatores, não há produto definido — retornar None (comportamento coerente)
+    if len(factors) == 0:
+        return None
+
+    # Se houver apenas um fator, o produto é o próprio fator
+    if len(factors) == 1:
+        return factors[0]
+
+    # validacão de tipo: variáveis não-condicionadas não devem aparecer em mais de um fator
+    setsOfUnconditioned = [set(factor.unconditionedVariables()) for factor in factors]
+    if len(factors) > 1:
+        intersect = functools.reduce(lambda x, y: x & y, setsOfUnconditioned)
+        if len(intersect) > 0:
+            print("Factor failed joinFactors typecheck: ", factor)
+            raise ValueError("unconditionedVariables can only appear in one factor. \n"
+                             + "unconditionedVariables: " + str(intersect) +
+                             "\nappear in more than one input factor.\n" +
+                             "Input factors: \n" +
+                             "\n".join(map(str, factors)))
+
+    # assumir que o dicionário de domínios é o mesmo para todos os fatores
+    variableDomainsDict = factors[0].variableDomainsDict()
+
+    # calcular o conjunto de variáveis não condicionadas (união) e condicionadas (união menos não-condicionadas)
+    unconditioned = set()
+    conditioned = set()
+    for f in factors:
+        unconditioned |= set(f.unconditionedVariables())
+        conditioned |= set(f.conditionedVariables())
+    conditioned = conditioned - unconditioned  # remover variáveis que se tornaram não-condicionadas
+
+    # criar o novo fator resultado do join
+    newFactor = Factor(unconditioned, conditioned, variableDomainsDict)
+
+    # para cada atribuição possível no novo fator, calcular o produto das probabilidades
+    for assignment in newFactor.getAllPossibleAssignmentDicts():
+        prod = 1.0
+        for f in factors:
+            prod *= f.getProbability(assignment)  # getProbability aceita atribuições com variáveis a mais
+        newFactor.setProbability(assignment, prod)
+
+    return newFactor
     "*** END YOUR CODE HERE ***"
 
 ########### ########### ###########
@@ -153,7 +198,30 @@ def eliminateWithCallTracking(callTrackingList=None):
                     "unconditionedVariables: " + str(factor.unconditionedVariables()))
 
         "*** YOUR CODE HERE ***"
-        raiseNotDefined()
+        # obter o dicionário de domínios das variáveis (usado para iterar valores)
+        variableDomainsDict = factor.variableDomainsDict()
+
+        # novo conjunto de variáveis não condicionadas: remover a variável de eliminação
+        newUnconditioned = set(factor.unconditionedVariables())
+        newUnconditioned.remove(eliminationVariable)
+        # conservar as variáveis condicionadas do fator original
+        newConditioned = set(factor.conditionedVariables())
+
+        # construir o novo fator resultante da eliminação
+        newFactor = Factor(newUnconditioned, newConditioned, variableDomainsDict)
+
+        # para cada atribuição possível no novo fator, somar sobre todos os valores da variável eliminada
+        for assignment in newFactor.getAllPossibleAssignmentDicts():
+            total = 0.0
+            for evValue in variableDomainsDict[eliminationVariable]:
+                # criar uma atribuição estendida que inclui a variável eliminada com o valor considerado
+                extended = assignment.copy()
+                extended[eliminationVariable] = evValue
+                total += factor.getProbability(extended)  # somar probabilidades correspondentes
+            newFactor.setProbability(assignment,
+                                     total)  # definir probabilidade marginalizada para a atribuição reduzida
+
+        return newFactor
         "*** END YOUR CODE HERE ***"
 
     return eliminate

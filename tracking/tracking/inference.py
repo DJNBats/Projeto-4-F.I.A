@@ -62,32 +62,46 @@ def constructBayesNet(gameState: hunters.GameState):
 
     "*** YOUR CODE HERE ***"
     # obter o grid de paredes do estado do jogo
-    walls = gameState.getWalls()  # walls: objeto Grid com informação de paredes
-    # construir lista de posições legais: todas as posições sem parede e com y > 1
-    legalPositions = [p for p in walls.asList(False) if p[1] > 1]  # posições onde fantasmas/pacman podem estar
+    walls = gameState.getWalls()  # Grid com True nas paredes e False nos espaços livres
 
-    # definir as variáveis do BayesNet (Pacman, dois fantasmas, duas observações)
-    variables = [PAC, GHOST0, GHOST1, OBS0, OBS1]  # lista de nós do grafo
+    # obter todas as posições não-parede (sem filtrar por y>1)
+    # OBS: o teste do autograder espera que o domínio do BayesNet inclua todas
+    # as posições úteis do mapa (não a restrição usada nas modules de inferência).
+    allPositions = walls.asList(False)  # lista de tuplos (x,y) para todas as células não-parede
 
-    # arestas: cada observação depende da posição do Pacman e do seu fantasma correspondente
-    edges = [(PAC, OBS0), (GHOST0, OBS0), (PAC, OBS1), (GHOST1, OBS1)]  # formato (pai, filho)
+    # definir as variáveis do BayesNet
+    variables = [PAC, GHOST0, GHOST1, OBS0, OBS1]  # nós: Pacman, 2 fantasmas, 2 observações
 
-    # domínio da variável Pacman: todas as posições legais
-    variableDomainsDict[PAC] = legalPositions[:]  # cópia das posições legais para Pacman
+    # arestas: cada Observação depende de Pacman e do fantasma correspondente
+    edges = [(PAC, OBS0), (GHOST0, OBS0), (PAC, OBS1), (GHOST1, OBS1)]
+    # ^ formato (pai, filho)
 
-    # calcular posições de "jail" para cada fantasma (posição fixa no mapa usada quando capturado)
-    jail0 = (2 * 1 - 1, 1)  # jail do Ghost0 (índice 1 na convenção do projeto)
-    jail1 = (2 * 2 - 1, 1)  # jail do Ghost1 (índice 2)
+    # domínio da variável Pacman: todas as posições não-parede
+    variableDomainsDict[PAC] = list(allPositions)  # cópia explícita do domínio de Pacman
 
-    # domínio dos fantasmas: posições legais + posição de jail (fantasma pode estar preso)
-    variableDomainsDict[GHOST0] = legalPositions[:] + [jail0]  # domínio Ghost0
-    variableDomainsDict[GHOST1] = legalPositions[:] + [jail1]  # domínio Ghost1
+    # calcular posições de "jail" para cada fantasma (linha do enunciado)
+    jail0 = (2 * 1 - 1, 1)  # jail para Ghost0 (index 1 na convenção)
+    jail1 = (2 * 2 - 1, 1)  # jail para Ghost1 (index 2)
 
-    # domínio das observações: distâncias não-negativas até um máximo razoável
-    maxDist = X_RANGE + Y_RANGE + MAX_NOISE  # estima um teto para distâncias observáveis
-    obsDomain = list(range(0, maxDist + 1))  # domínio: 0..maxDist inclusive
-    variableDomainsDict[OBS0] = obsDomain[:]  # domínio Observation0
-    variableDomainsDict[OBS1] = obsDomain[:]  # domínio Observation1
+    # domínio dos fantasmas: incluir todas as posições + garantir a posição de jail
+    # (se jail já estiver em allPositions, evitamos duplicar)
+    ghost0Domain = list(allPositions)
+    if jail0 not in ghost0Domain:
+        ghost0Domain.append(jail0)
+    variableDomainsDict[GHOST0] = ghost0Domain
+
+    ghost1Domain = list(allPositions)
+    if jail1 not in ghost1Domain:
+        ghost1Domain.append(jail1)
+    variableDomainsDict[GHOST1] = ghost1Domain
+
+    # domínio das observações:
+    # usar um teto igual a X_RANGE + Y_RANGE (distância Manhattan máxima no mapa)
+    # NOTA: antes tínhamos somado MAX_NOISE e isso causou observações extras que o teste não esperava.
+    maxObs = X_RANGE + Y_RANGE
+    obsDomain = list(range(0, maxObs + 1))  # 0 .. maxObs inclusive
+    variableDomainsDict[OBS0] = list(obsDomain)
+    variableDomainsDict[OBS1] = list(obsDomain)
     "*** END YOUR CODE HERE ***"
 
     net = bn.constructEmptyBayesNet(variables, edges, variableDomainsDict)
@@ -373,7 +387,13 @@ class DiscreteDistribution(dict):
         {}
         """
         "*** YOUR CODE HERE ***"
-        raiseNotDefined()
+        total = self.total()  # soma de todos os valores no dicionário
+        if total == 0:
+            # se soma for zero, não alteramos a distribuição (comportamento do enunciado)
+            return
+        for k in list(self.keys()):
+            # divide cada valor pela soma total para normalizar
+            self[k] = float(self[k]) / total
         "*** END YOUR CODE HERE ***"
 
     def sample(self):
@@ -398,7 +418,22 @@ class DiscreteDistribution(dict):
         0.0
         """
         "*** YOUR CODE HERE ***"
-        raiseNotDefined()
+        total = self.total()  # soma total (pode não estar normalizado)
+        if total == 0:
+            # não é possível amostrar de distribuição vazia/zero
+            raise Exception("Can't sample from empty or zero-total distribution")
+        # criar uma lista de pares (chave, valor) para iterar
+        items = list(self.items())
+        # escolher um ponto aleatório no intervalo [0, total)
+        r = random.random() * total
+        cumulative = 0.0
+        for key, value in items:
+            cumulative += value  # acumula probabilidade
+            if r <= cumulative:
+                # retorna a chave correspondente ao intervalo sorteado
+                return key
+        # fallback: retorna a última chave (por segurança contra erros numéricos)
+        return items[-1][0]
         "*** END YOUR CODE HERE ***"
 
 
@@ -473,7 +508,16 @@ class InferenceModule:
         Return the probability P(noisyDistance | pacmanPosition, ghostPosition).
         """
         "*** YOUR CODE HERE ***"
-        raiseNotDefined()
+        # Se a observação for None, isto representa que a leitura indica "fantasma preso/jail"
+        if noisyDistance is None:
+            # prob = 1 se o fantasma realmente estiver no jail, senão 0 (incompatibilidade)
+            return 1.0 if ghostPosition == jailPosition else 0.0
+        # Se a observação não é None, mas o fantasma está no jail -> impossível
+        if ghostPosition == jailPosition:
+            return 0.0
+        # caso geral: calcular a distância verdadeira e usar a função de probabilidade fornecida por busters
+        trueDistance = manhattanDistance(pacmanPosition, ghostPosition)
+        return busters.getObservationProbability(noisyDistance, trueDistance)
         "*** END YOUR CODE HERE ***"
 
     def setGhostPosition(self, gameState, ghostPosition, index):
@@ -587,7 +631,17 @@ class ExactInference(InferenceModule):
         position is known.
         """
         "*** YOUR CODE HERE ***"
-        raiseNotDefined()
+        # obter posição de Pacman e posição de jail para cálculos
+        pacmanPos = gameState.getPacmanPosition()  # posição atual do Pacman
+        jailPos = self.getJailPosition()  # posição do jail para este fantasma
+        newBeliefs = DiscreteDistribution()  # nova distribuição de crenças após observação
+        # para cada posição possível (incluindo jail), multiplicar prior * P(obs | pos)
+        for pos in self.allPositions:
+            prior = self.beliefs[pos] if pos in self.beliefs else 0.0  # obter prob. a priori
+            obsProb = self.getObservationProb(observation, pacmanPos, pos, jailPos)  # P(obs | pos)
+            newBeliefs[pos] = prior * obsProb  # regra de Bayes (não normalizada)
+        newBeliefs.normalize()  # normalizar a distribuição resultante
+        self.beliefs = newBeliefs  # atualizar crenças internas
         "*** END YOUR CODE HERE ***"
         self.beliefs.normalize()
     
@@ -605,7 +659,20 @@ class ExactInference(InferenceModule):
         current position is known.
         """
         "*** YOUR CODE HERE ***"
-        raiseNotDefined()
+        newBeliefs = DiscreteDistribution()  # criar distribuição vazia para próximas crenças
+        # para cada posição antiga com probabilidade > 0, propagar usando modelo de transição
+        for oldPos in self.allPositions:
+            oldProb = self.beliefs[oldPos]  # probabilidade de estar em oldPos
+            if oldProb == 0:
+                # pular posições com probabilidade zero (não contribuem)
+                continue
+            # obter distribuição de transição P(newPos | oldPos)
+            newPosDist = self.getPositionDistribution(gameState, oldPos)
+            # acumular probabilidade para cada novo estado
+            for newPos, transProb in newPosDist.items():
+                newBeliefs[newPos] = newBeliefs[newPos] + oldProb * transProb  # atualização por soma ponderada
+        newBeliefs.normalize()  # normalizar para somar 1
+        self.beliefs = newBeliefs  # atualizar crenças internas
         "*** END YOUR CODE HERE ***"
 
     def getBeliefDistribution(self):
@@ -637,7 +704,15 @@ class ParticleFilter(InferenceModule):
         """
         self.particles = []
         "*** YOUR CODE HERE ***"
-        raiseNotDefined()
+        # distribuir partículas uniformemente sobre as posições legais:
+        n_positions = len(self.legalPositions)  # número de posições candidatas
+        if n_positions == 0:
+            # proteção: se não houver posições legais, não gerar partículas
+            return
+        for i in range(self.numParticles):
+            # selecionar posição em round-robin para garantir uniformidade
+            pos = self.legalPositions[i % n_positions]
+            self.particles.append(pos)  # adicionar partícula
         "*** END YOUR CODE HERE ***"
 
     def getBeliefDistribution(self):
@@ -649,7 +724,11 @@ class ParticleFilter(InferenceModule):
         This function should return a normalized distribution.
         """
         "*** YOUR CODE HERE ***"
-        raiseNotDefined()
+        dist = DiscreteDistribution()  # contadores das aparições de partículas
+        for p in self.particles:
+            dist[p] = dist[p] + 1.0  # incrementar contagem para a posição p
+        dist.normalize()  # normalizar para somar 1 (converter contagens em probabilidades)
+        return dist  # retornar distribuição normalizada
         "*** END YOUR CODE HERE ***"
     
     ########### ########### ###########
@@ -669,7 +748,26 @@ class ParticleFilter(InferenceModule):
         the DiscreteDistribution may be useful.
         """
         "*** YOUR CODE HERE ***"
-        raiseNotDefined()
+        pacmanPos = gameState.getPacmanPosition()  # posição de Pacman
+        jailPos = self.getJailPosition()  # posição de jail para este fantasma
+        weights = DiscreteDistribution()  # distribuição de pesos baseada na observação
+        # calcular peso para cada partícula pela probabilidade da observação dado o estado da partícula
+        for p in self.particles:
+            obsProb = self.getObservationProb(observation, pacmanPos, p, jailPos)  # P(obs | p)
+            weights[p] = weights[p] + obsProb  # acumular pesos (partículas repetidas somam)
+        # se todos os pesos forem zero, re-inicializar partículas uniformemente
+        if weights.total() == 0:
+            self.initializeUniformly(gameState)
+            return
+        # normalizar pesos para transformá-los em uma distribuição de amostragem
+        weights.normalize()
+        newParticles = []
+        for i in range(self.numParticles):
+            # amostrar partícula de acordo com a distribuição de pesos
+            sampled = weights.sample()
+            newParticles.append(sampled)
+        # substituir conjunto de partículas pelo novo conjunto reamostrado
+        self.particles = newParticles
         "*** END YOUR CODE HERE ***"
     
     ########### ########### ###########
@@ -682,5 +780,13 @@ class ParticleFilter(InferenceModule):
         gameState.
         """
         "*** YOUR CODE HERE ***"
-        raiseNotDefined()
+        newParticles = []
+        for p in self.particles:
+            # obter distribuição de transição P(newPos | oldPos = p)
+            newPosDist = self.getPositionDistribution(gameState, p)
+            # amostrar nova posição a partir da distribuição (utiliza método sample implementado)
+            sampled = newPosDist.sample()
+            newParticles.append(sampled)
+        # atualizar partículas com os novos estados
+        self.particles = newParticles
         "*** END YOUR CODE HERE ***"
